@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+runs/
+benchmarks/results_single.json
+benchmarks/results_multi.json
+benchmarks/results_single_hard.json
+benchmarks/results_multi_hard.json
+dist/
+build/
+*.egg-info/
