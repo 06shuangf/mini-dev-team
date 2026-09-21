@@ -2,7 +2,7 @@
 
 一个基于 **GLM + LangGraph** 的多 Agent 迷你开发团队：Planner 拆解任务 → Coder 实现并写测试 → Tester 在沙箱里跑测试 → Reviewer 审查，不通过就带着具体意见打回 Coder 重写，循环直到通过或到达轮数上限。
 
-> 求职作品集项目二（多 Agent 主打项目）。项目一见 `github-copilot-assistant`（单 Agent GitHub 助手）。
+> 多 Agent 示例（LangGraph 编排 + 打回循环 + 对比实验）。姊妹项目 `github-copilot-assistant`（单 Agent GitHub 助手）见：https://github.com/06shuangf/github-copilot-assistant
 > 架构细节与设计决策：[ARCHITECTURE.md](ARCHITECTURE.md)
 
 ## 架构
@@ -115,6 +115,6 @@ tests/test_unit.py   # 离线单元测试
 - **轮数上限 + 递归限制**：双重保险防止无限循环
 - **沙箱安全**（demo 级，非加固）：静态扫描拦截 `subprocess`/`os.remove`/绝对路径等危险模式，30 秒超时杀掉死循环，临时目录用后即删；生产环境应换 Docker/ WASM 隔离（README 明示此边界）
 
-## 与项目一的关系
+## 与 github-copilot-assistant 的关系
 
-`github-copilot-assistant`（单 agent，tool use）与本作品（多 agent，编排与循环）互补，覆盖 agent 工程的两类核心能力；两者共享 GLM 接入、`.env` 约定与"结构化输出 + 容错解析"的设计模式。
+`github-copilot-assistant`（单 agent，tool use）与本项目（多 agent，编排与循环）互补，覆盖 agent 工程的两类核心能力；两者共享 GLM 接入、`.env` 约定与"结构化输出 + 容错解析"的设计模式。
