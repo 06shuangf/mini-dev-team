@@ -1,120 +1,54 @@
-# Mini Dev Team
+# Mini Dev Team：带反馈回路的多角色代码生成实验
 
-一个基于 **GLM + LangGraph** 的多 Agent 迷你开发团队：Planner 拆解任务 → Coder 实现并写测试 → Tester 在沙箱里跑测试 → Reviewer 审查，不通过就带着具体意见打回 Coder 重写，循环直到通过或到达轮数上限。
+Mini Dev Team 用 Planner、Coder、Tester、Reviewer 四个角色完成小型编程任务。项目的重点不是“多个角色一定优于一个模型”，而是让计划、生成、测试和审查有明确交接点，并把失败后的修复过程保留下来。
 
-> 多 Agent 示例（LangGraph 编排 + 打回循环 + 对比实验）。姊妹项目 `github-copilot-assistant`（单 Agent GitHub 助手）见：https://github.com/06shuangf/github-copilot-assistant
-> 架构细节与设计决策：[ARCHITECTURE.md](ARCHITECTURE.md)
+## 项目亮点
 
-## 架构
+- **可回退的工作流**：LangGraph 组织 Planner → Coder → Tester → Reviewer；测试或审查不通过时将意见返回 Coder，在轮数上限内重试。
+- **执行反馈而非自评**：Tester 在临时目录运行 `pytest`，将测试结果交给后续节点；流程会区分通过、未通过和异常退出。
+- **留痕便于复盘**：每次运行的结构化结果写入项目根目录的 `runs/run_XXX.json`，可查看各轮产物与反馈。
 
-```
-            ┌──────────────────────────────────────────────┐
-            │                                              │
-            ▼                                              │
-任务 ──▶ Planner ──▶ Coder ──▶ Tester ──▶ Reviewer ──┬──▶ ✅ END (accepted)
-        (拆解验收   (实现+写   (沙箱执行   (对照计划    │
-         标准/步骤/  pytest     pytest,得   审查代码/   └──▶ ❌ rounds >= MAX
-         测试清单)   测试)      客观报告)    测试质量)          └──▶ END (放弃并报告)
-                                    ▲                       │
-                                    └──── 带意见打回 ◀──────┘
-```
+## 实现方式
 
-四个角色各司其职，全部由 GLM-4.6 驱动（不同温度：Planner 0.1 / Coder 0.2 / Tester 0.0 / Reviewer 0.1）：
+命令入口为 `team.main`，源码在 `src/team`；节点、状态和交接详见[架构说明](ARCHITECTURE.md)。Planner 拆解需求，Coder 编写实现，Tester 执行检查，Reviewer 决定接收或继续修改。默认最多 3 轮，`--max-rounds` 可调整上限；达到上限并不意味着任务一定通过。
 
-| 角色 | 职责 | 输出 |
-|---|---|---|
-| **Planner** | 把任务拆成验收标准、实现步骤、测试清单 | markdown 计划 |
-| **Coder** | 按计划实现 `solution.py` + `test_solution.py`；修订轮只修复被点名的问题 | 严格 JSON |
-| **Tester** | 在沙箱中执行 pytest，汇总客观的通过/失败事实（不给修复建议） | 文本报告 |
-| **Reviewer** | 对照计划逐条检查实现与测试覆盖，APPROVE/REJECT + 可执行的意见 | 严格 JSON |
-
-**打回循环**是本项目的核心：Reviewer 的 REJECT 意见会作为 Coder 下一轮的输入，Coder 被要求"只修复被点名的问题，不重写正常部分"，防止循环空转。轮数上限（默认 3，`.env` 的 `MAX_ROUNDS`）保证必然终止。
-
-## 对比实验：为什么需要多 Agent？
-
-`benchmarks/` 提供 10 个带**隐藏测试**（模型永远看不到）的小任务，同一批任务跑两种模式：
-
-- **单 agent 基线**：一次 GLM 调用直接生成代码
-- **多 agent 团队**：本项目完整流水线
-
-两种模式都用同一套隐藏测试在沙箱里判定 PASS/FAIL，`compare.py` 汇总成对比表（`benchmarks/comparison.md`）。这直接回答面试必问的"多 agent 到底值不值"。
-
-**实测结果（glm-5.3）**：
-
-| 题集 | 单 agent 首次连续运行 | 多 agent | 打回循环触发 |
-|---|---|---|---|
-| 简单（10 题） | 10/10 | 10/10 | 0 次 |
-| 难题（10 题） | 6/10（1 逻辑失败 + 3 网关超时） | 10/10（单次运行全过） | 2 次，全部第 2 轮修复 |
-
-结论不是"多 agent 没用"或"多 agent 分数更高"，而是：**简单任务首错率≈0，循环永不触发，多 agent 是纯开销；难题首错率升高后，多 agent 把"失败→修复"自动化进了系统内部（单 agent 只能靠人工重跑碰运气），且分段短调用规避了长响应超时**。完整数据与解读见 `benchmarks/comparison.md`（简单集）和 `benchmarks/comparison_hard.md`（难题集）。两份对比合起来给出完整的适用边界——这种"正/负结果都讲清楚"的表达本身就是评估思维的展示。
-
-```bash
-# 先配好 .env（GLM_API_KEY），然后：
-cd src && python -m team.main "实现函数 is_palindrome(s: str) -> bool：忽略大小写和非字母数字字符后判断回文"
-
-# 对比实验（会消耗较多 token，可先用 --limit 3 试跑）
-cd ..
-.venv\Scripts\python -m benchmarks.run_single --limit 10
-.venv\Scripts\python -m benchmarks.run_multi  --limit 10
-.venv\Scripts\python -m benchmarks.compare
-
-# 难题集对比（--hard；先离线验证隐藏测试可满足）
-.venv\Scripts\python -m benchmarks.validate_hard
-.venv\Scripts\python -m benchmarks.run_single --hard
-.venv\Scripts\python -m benchmarks.run_multi  --hard
-.venv\Scripts\python -m benchmarks.compare --hard
-```
+Tester 包含静态正则检查和执行超时，但临时目录、正则与超时**不构成强安全隔离**。请只运行可信的输入和生成代码，不要把它当作执行不可信代码的沙箱。
 
 ## 快速开始
 
-```bash
+以下命令在 **Windows PowerShell、项目根目录**执行。需要 Python 3、可用的 pip 和读者自己的 `GLM_API_KEY`；默认使用智谱模型网关（`glm-4.6`）。安装依赖及在线调用可能产生下载、请求与费用。
+
+```powershell
 python -m venv .venv
-.venv\Scripts\activate          # Windows
-pip install -r requirements.txt
-
-copy .env.example .env          # 填入 GLM_API_KEY（https://open.bigmodel.cn/）
-                                # MAX_ROUNDS 默认 3
-
-.venv\Scripts\python -m team.main "你的编程任务"     # 在 src/ 目录下运行
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# 在本地 .env 中填写 GLM_API_KEY，不要提交密钥
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m team.main "实现函数 is_palindrome(s: str) -> bool：忽略大小写和非字母数字字符后判断回文"
 ```
 
-退出码：`0` = 最终通过；`2` = 到达轮数上限仍未通过。每次运行的完整状态（每轮代码、测试报告、审查意见）写入 `runs/run_XXX.json`，方便复盘。
+`src/team/config.py` 从项目根目录读取 `.env`。退出码为 `0`（通过）、`2`（未通过）或 `1`（异常）；可用 `--no-report` 关闭报告输出，用 `--max-rounds N` 控制轮次。只看帮助而不调用模型：
 
-## 测试
-
-```bash
-pytest          # 13 个离线测试：沙箱（通过/失败/危险代码拦截/死循环超时）、
-                # JSON 解析容错、状态 reducer、图结构（含打回边）
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m team.main --help
 ```
 
-## 项目结构
+安装上述依赖后，可只运行离线单元测试（不调用模型，不运行代码生成流程）：
 
-```
-src/team/
-├── config.py        # .env 加载、Settings
-├── state.py         # DevTeamState（含 history reducer）
-├── llm.py           # GLM 客户端工厂（OpenAI 兼容接口）
-├── prompts/         # 四个角色的 system prompt
-├── parsing.py       # 模型输出 JSON 提取（容错围栏/杂文）
-├── agents.py        # planner/coder/tester/reviewer 节点
-├── graph.py         # LangGraph 状态图 + 条件路由（打回循环）
-├── sandbox.py       # 临时目录 + subprocess + 超时 的隔离执行器
-└── main.py          # CLI 入口
-benchmarks/
-├── tasks/           # 10 个任务 + 人工编写的隐藏测试
-├── run_single.py    # 单 agent 基线
-├── run_multi.py     # 多 agent 流水线
-└── compare.py       # 汇总对比表
-tests/test_unit.py   # 离线单元测试
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m pytest -q tests/test_unit.py
 ```
 
-## 设计要点
+## 历史对比与口径
 
-- **客观反馈闭环**：Tester 的信号来自沙箱里真实跑过的 pytest，不是模型的自我评估——这是打回循环有意义的前提
-- **评审必须可执行**：Reviewer 的 prompt 强制输出"具体到 Coder 无需猜测就能修"的编号意见
-- **轮数上限 + 递归限制**：双重保险防止无限循环
-- **沙箱安全**（demo 级，非加固）：静态扫描拦截 `subprocess`/`os.remove`/绝对路径等危险模式，30 秒超时杀掉死循环，临时目录用后即删；生产环境应换 Docker/ WASM 隔离（README 明示此边界）
+历史[简单题对比](benchmarks/comparison.md)中两种方案均为 **10/10**；[难题对比](benchmarks/comparison_hard.md)最终也均为 **10/10**。多角色方案有两题首轮失败、第二轮修复；单角色方案首次连续运行是 **6/10**，其中一次为逻辑失败，三次为网关超时，重试后达到 **10/10**。这些是历史实验记录，尚未重新调用模型验证。
 
-## 与 github-copilot-assistant 的关系
+网关超时属于可用性/运行条件问题，不能直接算作回答质量差。样本量、重试和调用条件均限制了结论：该记录展示反馈回路如何修复个别任务，**不能证明多角色方案普遍优于单角色方案**。对比实验会调用真实模型，不属于低成本的快速演示。
 
-`github-copilot-assistant`（单 agent，tool use）与本项目（多 agent，编排与循环）互补，覆盖 agent 工程的两类核心能力；两者共享 GLM 接入、`.env` 约定与"结构化输出 + 容错解析"的设计模式。
+## 局限
+
+- 生成结果受模型、提示、测试设计及外部网关影响；测试通过不等于实现满足所有隐含需求。
+- 执行环境不是安全沙箱，不能处理来源不可信的代码。
+- 多轮协作增加延迟和调用成本，适合用任务质量与资源消耗一起评估。

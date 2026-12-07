@@ -38,7 +38,7 @@ class DevTeamState(TypedDict, total=False):
 
 **设计决策：**
 
-- **`history` 用 reducer 而非覆盖**（`Annotated[list[dict], append_history]`）。LangGraph 的默认行为是新值覆盖旧值；reducer 让每个节点只追加自己的条目，任何时刻状态里都保留完整执行轨迹——这是事后复盘（`runs/run_XXX.json`）和面试演示"系统可解释性"的基础。
+- **`history` 用 reducer 而非覆盖**（`Annotated[list[dict], append_history]`）。LangGraph 的默认行为是新值覆盖旧值；reducer 让每个节点只追加自己的条目，任何时刻状态里都保留完整执行轨迹，便于通过 `runs/run_XXX.json` 回溯节点执行顺序和状态变化。
 - **`total=False`**：所有字段可选，图可以从只含 `task` 的最小状态启动，节点按需写入。
 - **职责边界靠字段划分**：每个节点只写自己的字段（planner→plan, coder→code/test_code/rounds, tester→test_*, reviewer→review_*），状态对象本身就是接口契约。
 
